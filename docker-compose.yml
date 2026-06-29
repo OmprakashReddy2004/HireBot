@@ -1,0 +1,111 @@
+services:
+  # Next.js Frontend + API
+  hr-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        # NEXT_PUBLIC_LIVEKIT_URL: "wss://new-wi7dgqfb.livekit.cloud" # LiveKit Cloud (commented for now)
+        NEXT_PUBLIC_LIVEKIT_URL: "wss://lk.hirebot.ai" # Deployment cloud
+        NEXT_PUBLIC_APP_URL: "https://www.hirebot.ai"
+    container_name: hr-frontend
+    networks:
+      - traefik-proxy
+    env_file:
+      - .env
+    environment:
+      LIVEKIT_URL: "wss://lk.hirebot.ai"
+      NEXT_PUBLIC_LIVEKIT_URL: "wss://lk.hirebot.ai"
+    restart: always
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.hr-app.rule=Host(`www.hirebot.ai`) || Host(`hirebot.ai`)"
+      - "traefik.http.routers.hr-app.entrypoints=websecure"
+      - "traefik.http.routers.hr-app.tls=true"
+      - "traefik.http.routers.hr-app.tls.certresolver=mytlschallenge"
+      - "traefik.http.services.hr-app.loadbalancer.server.port=3000"
+    depends_on:
+      - redis
+
+  # Background Worker (Handles Scoring & Emails)
+  hr-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: hr-worker
+    command: npm run worker
+    env_file:
+      - .env
+    environment:
+      LIVEKIT_URL: "wss://lk.hirebot.ai"
+      NEXT_PUBLIC_LIVEKIT_URL: "wss://lk.hirebot.ai"
+    restart: always
+    depends_on:
+      - redis
+    networks:
+      - traefik-proxy
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+
+  # Python AI Agent (Backend)
+  hr-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hr-agent
+    networks:
+      - traefik-proxy
+    env_file:
+      - .env
+    environment:
+      LIVEKIT_URL: "wss://lk.hirebot.ai"
+    restart: always
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    depends_on:
+      - redis
+
+  # LiveKit Server (Self-Hosted)
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: livekit
+    restart: always
+    command: --config /etc/livekit.yaml
+    networks:
+      - traefik-proxy
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "5000-5100:5000-5100/udp"
+      - "7880:7880"
+      - "7881:7881"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.livekit.rule=Host(`lk.hirebot.ai`)"
+      - "traefik.http.routers.livekit.entrypoints=websecure"
+      - "traefik.http.routers.livekit.tls=true"
+      - "traefik.http.routers.livekit.tls.certresolver=mytlschallenge"
+      - "traefik.http.services.livekit.loadbalancer.server.port=7880"
+
+  # Redis (Required by LiveKit)
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    command: redis-server --save 20 1 --loglevel warning --maxmemory-policy noeviction
+    networks:
+      - traefik-proxy
+    ports:
+      - "6379:6379"
+    restart: always
+
+networks:
+  traefik-proxy:
+    external: true
